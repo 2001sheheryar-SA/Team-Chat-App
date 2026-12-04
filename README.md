@@ -12,10 +12,7 @@ A Slack-style team chat backend with workspaces, teams, public and private chann
 4. [Structure and Permissions](#structure-and-permissions)
 5. [Database Design](#database-design)
 6. [API Endpoints](#api-endpoints)
-7. [Sample Requests](#sample-requests)
-8. [Sample Code](#sample-code)
-9. [Real-time Events](#real-time-events)
-10. [Testing, Deployment and Roadmap](#testing)
+7. [Testing, Deployment and Roadmap](#testing)
 
 ## Features
 
@@ -35,10 +32,10 @@ A Slack-style team chat backend with workspaces, teams, public and private chann
 | Framework | Laravel 12 (12.51+) or 13 |
 | Language | PHP 8.2+ (Laravel 13 needs 8.3+) |
 | Database | MongoDB via `mongodb/laravel-mongodb` |
-| Auth | Laravel Sanctum |
-| Real-time | Laravel Reverb |
-| Files | Local private disk or S3 |
-| GIFs | GIPHY API |
+| Auth | Manual Bearer Token |
+
+| Files | Local  disk  |
+
 
 ## Installation
 
@@ -47,13 +44,9 @@ A Slack-style team chat backend with workspaces, teams, public and private chann
 - PHP with the `mongodb` extension (`pecl install mongodb`)
 - Composer
 - MongoDB server or MongoDB Atlas
-- Node.js, if you build a web client
 
-Start MongoDB locally with Docker:
 
-```bash
-docker run -d --name chat-mongo -p 27017:27017 mongo:8
-```
+
 
 ### Create the project
 
@@ -61,8 +54,7 @@ docker run -d --name chat-mongo -p 27017:27017 mongo:8
 composer create-project laravel/laravel team-chat
 cd team-chat
 composer require mongodb/laravel-mongodb
-php artisan install:api            # Sanctum
-php artisan install:broadcasting   # choose Reverb
+
 ```
 
 ### Environment (`.env`)
@@ -77,16 +69,15 @@ DB_DATABASE=team_chat
 SESSION_DRIVER=file
 CACHE_STORE=file
 # sync is for local development; use Redis in production
-QUEUE_CONNECTION=sync
+QUEUE_CONNECTION=mongodbdatabase
 
 BROADCAST_CONNECTION=reverb
 FILESYSTEM_DISK=local
 MAIL_MAILER=log
 
-GIPHY_API_KEY=your_key_here
+
 ```
 
-Keep the `REVERB_*` values that the installer added.
 
 ### Config
 
@@ -100,30 +91,10 @@ Keep the `REVERB_*` values that the installer added.
 ],
 ```
 
-`config/services.php`:
 
-```php
-'giphy' => ['key' => env('GIPHY_API_KEY')],
-```
 
-`bootstrap/app.php`: let token clients authorize private WebSocket channels. Replace the `channels:` line in `withRouting()` (if present) with this call on the application builder:
 
-```php
-->withBroadcasting(
-    __DIR__.'/../routes/channels.php',
-    ['prefix' => 'api', 'middleware' => ['api', 'auth:sanctum']],
-)
-```
 
-### Run
-
-After adding the models and migration from [Sample Code](#sample-code):
-
-```bash
-php artisan migrate
-php artisan serve
-php artisan reverb:start   # in a second terminal
-```
 
 ## Structure and Permissions
 
@@ -158,15 +129,17 @@ Access rules:
 
 | Collection | Main fields |
 |---|---|
-| `users` | name, email, password, avatar |
-| `workspaces` | name, slug, owner_id |
-| `workspace_members` | workspace_id, user_id, role |
-| `invitations` | workspace_id, email, role, token_hash, invited_by, expires_at, accepted_at |
-| `teams` | workspace_id, name, member_ids[] |
-| `channels` | workspace_id, team_id, name, type, member_ids[], dm_key |
-| `messages` | channel_id, user_id, type, body, attachments[], poll, gif, sticker_id |
-| `poll_votes` | message_id, user_id, option_key |
-| `stickers` | pack, name, path |
+| `users` | name, email, email_verified_at,password, avatar,status_mode,job_responsibilities |
+| `users_token` | user_id, token_hash, expires_at |
+| `companies/workspaces` | name, creator_id, user_ids |
+| `invitations` | company_id,token, user_id, expires_at, invitation |
+| `teams` | company_id, creator_id,name, description,user_ids[] |
+| `channels` | company_id, creator_id,name,type ,description,direct_key, message_permission,allowed_sender_ids |
+| `channel_members` | channel_id, added_by,joined_by,joined_date ,is_recent |
+| `messages` | 'channel_id',user_id,parent_id,body,attachments,embeds,mentions,is_important,is_forwarded,forwarded_from_message_id,forwarded_by,recipient_user_ids,
+edited_at,deleted_at,poll_id,is_code, |
+
+
 
 Message `type` values: `text`, `voice`, `file`, `attachment`, `poll`, `gif`, `sticker`.
 
@@ -190,7 +163,7 @@ Example message document:
 
 ## API Endpoints
 
-Base URL: `/api/v1`. All routes except register and login need `Authorization: Bearer {token}`. Send `Accept: application/json` on every request.
+Base URL: `/api/v1` with all routes. All routes except register and login need `Authorization: Bearer {token}`. Send `Accept: application/json` on every request.Below are just some main endpoints.
 
 ✅ = sample code included below. ✏️ = planned, write it yourself.
 
@@ -200,104 +173,32 @@ Base URL: `/api/v1`. All routes except register and login need `Authorization: B
 | POST | `/auth/login` | Login | ✅ |
 | POST | `/auth/logout` | Logout | ✅ |
 | GET | `/auth/me` | Current user | ✅ |
-| GET, POST | `/workspaces` | List or create workspaces | ✅ |
-| PATCH, DELETE | `/workspaces/{workspace}` | Update or delete | ✏️ |
-| GET | `/workspaces/{workspace}/members` | List members | ✏️ |
-| DELETE | `/workspaces/{workspace}/members/{user}` | Remove member | ✏️ |
-| POST | `/workspaces/{workspace}/invitations` | Invite by email | ✅ |
-| POST | `/invitations/accept` | Accept invite | ✅ |
-| POST | `/workspaces/{workspace}/teams` | Create team | ✅ |
-| GET | `/workspaces/{workspace}/teams` | List teams | ✏️ |
-| POST | `/workspaces/{workspace}/teams/{team}/members` | Add team member | ✅ |
-| GET, POST | `/workspaces/{workspace}/teams/{team}/channels` | List or create channels | ✅ |
-| POST | `/channels/{channel}/members` | Add to private channel | ✅ |
-| DELETE | `/channels/{channel}/members/{user}` | Remove from channel | ✏️ |
-| GET, POST | `/workspaces/{workspace}/direct-channels` | List or open direct channels | ✅ |
-| GET, POST | `/channels/{channel}/messages` | History or send | ✅ |
-| PATCH, DELETE | `/messages/{message}` | Edit or delete own message | ✏️ |
-| GET | `/messages/{message}/attachments/{index}` | Download a file | ✅ |
-| POST | `/messages/{message}/vote` | Vote on a poll | ✅ |
-| GET | `/gifs/search?q=` | Search GIFs | ✅ |
-| GET | `/stickers` | List stickers | ✅ |
-
-## Sample Requests
-
-**Register**
-
-```http
-POST /api/v1/auth/register
-
-{ "name": "Ali", "email": "ali@example.com", "password": "secret123", "password_confirmation": "secret123" }
-```
-
-```json
-{ "user": { "id": "...", "name": "Ali", "email": "ali@example.com" }, "token": "..." }
-```
-
-**Create workspace, invite, accept**
-
-```http
-POST /api/v1/workspaces
-{ "name": "Acme" }
-
-POST /api/v1/workspaces/{workspace}/invitations
-{ "email": "sara@example.com", "role": "member" }
-
-POST /api/v1/invitations/accept
-{ "token": "token-from-email" }
-```
-
-**Create team and channel**
-
-```http
-POST /api/v1/workspaces/{workspace}/teams
-{ "name": "Engineering" }
-
-POST /api/v1/workspaces/{workspace}/teams/{team}/channels
-{ "name": "backend", "type": "private" }
-```
-
-**Open a direct channel**
-
-```http
-POST /api/v1/workspaces/{workspace}/direct-channels
-{ "user_ids": ["<other-user-id>"] }
-```
-
-**Send messages** (`POST /api/v1/channels/{channel}/messages`)
-
-```json
-{ "type": "text", "body": "Hello team" }
-```
-
-```json
-{ "type": "poll", "poll": { "question": "Lunch?", "options": ["Biryani", "Pizza"], "multiple": false } }
-```
-
-```json
-{ "type": "gif", "gif": { "id": "abc123", "url": "https://media.giphy.com/media/abc123/giphy.gif" } }
-```
-
-```json
-{ "type": "sticker", "sticker_id": "<sticker-id>" }
-```
-
-Voice and files use `multipart/form-data`:
-
-```bash
-curl -X POST http://localhost:8000/api/v1/channels/$CHANNEL/messages \
-  -H "Authorization: Bearer $TOKEN" -H "Accept: application/json" \
-  -F type=voice -F duration=12 -F "files[]=@voice.webm"
-
-curl -X POST http://localhost:8000/api/v1/channels/$CHANNEL/messages \
-  -H "Authorization: Bearer $TOKEN" -H "Accept: application/json" \
-  -F type=attachment -F body="Design files" \
-  -F "files[]=@mockup.png" -F "files[]=@spec.pdf"
-```
-
-**Vote**
-
-
+| `workspace/company` will be created at registration  |
+| GET | `/company/{company}/members` | List members | ✏️ |
+| POST | `/sendinvitation` | Invite by email | ✅ |
+| POST | `/invitation/register/{token}` | Accept invite | ✅ |
+| POST | `/invitation/login/{token}` | Accept invite | ✅ |
+| POST | `/{company}/teams` | Create team | ✅ |
+| GET | `/{company}/teams` | List teams | ✅ |
+| PUT,DELETE | `/{company}/teams/{team}` | Edit,Delete teams | ✏️ |
+| POST | `/{company}/teams/{team}/multiplemembers` | Add team members | ✅ |
+| GET | `/{company}/teams/{team}/members` | List Team members | ✏️ |
+| DELETE | `/{company}/teams/{team}/members/{targetuser}` | Remove Team member | ✏️ |
+| GET, POST | `/{company}/teams/{team}/channels` | List or create channels | ✅ |
+| PATCH,DELETE | `/{company}/teams/{team}/channels/{channel}` | Edit,Delete Channels | ✏️ |
+| POST | `/{company}/teams/{team}/channels/{channel}/members` | Add to  channel | ✅ |
+| GET | `/{company}/teams/{team}/channels/{channel}/members` | List Channel members | ✏️ |
+| DELETE | `/{company}/teams/{team}/channels/{channel}/members/{targetUser}` | Remove from channel | ✏️ |
+| GET, POST | `/{company}/direct-channels` | List or open direct channels | ✅ |
+| GET, POST | `/{company}/teams/{team}/channels/{channel}/messages` | History or send | ✅ |
+| PATCH, DELETE | `/{company}/teams/{team}/channels/{channel}/messages/{message}` | Edit or delete own message | ✏️ |
+| GET | `/{company}/teams/{team}/channels/{channel}/messages/{message}/attachments/{attachment}` | Download/Show a file | ✅ |
+| POST | `/{company}/teams/{team}/channels/{channel}/messages/{message}/reactions` | Reactions | ✅ |
+| GET, POST | `/{company}/direct-channels/{channel}/messages` | History or send dms | ✅ |
+| PATCH, DELETE | `/{company}/direct-channels/{channel}/messages/{message}` | Edit or delete own dm message | ✏️ |
+| GET | `/{company}/direct-channels/{channel}/messages/{message}/attachments/{attachment}` | Download/Show a file | ✅ |
+| POST | `/{company}/direct-channels/{channel}/messages/{message}/reactions` | Reactions dms | ✅ |
+| POST | `/poll/answer` | Vote on a poll | ✅ |
 
 
 ## Testing
@@ -317,7 +218,7 @@ Use a separate database (for example `DB_DATABASE=team_chat_test` in `phpunit.xm
 
 - Use MongoDB Atlas or a replica set with backups
 - Set `APP_DEBUG=false` and serve over HTTPS and WSS
-- Set `QUEUE_CONNECTION=redis` and run `php artisan queue:work`
+- Set `QUEUE_CONNECTION=mongodbdatabase` and run `php artisan queue:work `
 - Keep Reverb and queue workers running with Supervisor
 - Store files on S3 and scan uploads for malware
 - Set PHP `upload_max_filesize` and `post_max_size` above your upload limits
